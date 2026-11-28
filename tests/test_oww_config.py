@@ -12,6 +12,7 @@ from app.kws.openwakeword_kws import (  # noqa: E402
     FRAME_BYTES,
     FRAME_SAMPLES,
     OpenWakeWordKws,
+    MODEL_FILENAME,
     default_model_dir,
     threshold_from_sensitivity,
 )
@@ -41,7 +42,7 @@ class FrameSizeTests(unittest.TestCase):
 class ModelDirTests(unittest.TestCase):
     def test_dir_contains_models(self):
         model_dir = default_model_dir()
-        if not (model_dir / "hey_kortik.onnx").exists():
+        if not (model_dir / MODEL_FILENAME).exists():
             self.skipTest("OWW model nije prisutan u okruženju")
         self.assertTrue(OpenWakeWordKws.available(model_dir))
 

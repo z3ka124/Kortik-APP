@@ -88,7 +88,7 @@ if os.path.exists(buildver_src):
     datas.append((buildver_src, "app"))
 
 # 3) OpenWakeWord model (hey_kortik + melspectrogram + embedding) — bez ovoga nema wake word
-OWW_MODEL_FILES = ("hey_kortik.onnx", "melspectrogram.onnx", "embedding_model.onnx")
+OWW_MODEL_FILES = ("hey_kortik.onnx", "hey_kortik_v3.onnx", "melspectrogram.onnx", "embedding_model.onnx")
 oww_model_dir = os.path.join(PROJECT_ROOT, "models", "openwakeword")
 if os.path.isdir(oww_model_dir) and all(
     os.path.exists(os.path.join(oww_model_dir, name)) for name in OWW_MODEL_FILES

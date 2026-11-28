@@ -5,7 +5,7 @@ OpenWakeWord wake word detektor za frazu „Hey Kortik“ (hey_kortik model).
 Interfejs je isti kao sto je bio SherpaKws (`available()/load()/process()/
 reset()/close()`), pa `ListenerCore` ne mora da zna koji engine je aktivan.
 
-Model je bundled u `models/openwakeword/` (hey_kortik.onnx + melspectrogram
+Model je bundled u `models/openwakeword/` (hey_kortik_v3.onnx + melspectrogram
 i embedding — sve iz pip paketa `openwakeword`, Apache-2.0). Nema poziva na mrezu
 u runtime-u.
 
@@ -25,7 +25,8 @@ SAMPLE_RATE = 16000
 FRAME_SAMPLES = 1280            # 80 ms @ 16 kHz
 FRAME_BYTES = FRAME_SAMPLES * 2
 WAKE_LABEL = "hey_kortik"
-_MODEL_FILES = ("hey_kortik.onnx", "melspectrogram.onnx", "embedding_model.onnx")
+MODEL_FILENAME = "hey_kortik_v3.onnx"
+_MODEL_FILES = (MODEL_FILENAME, "melspectrogram.onnx", "embedding_model.onnx")
 
 
 def _bundle_root() -> Optional[Path]:
@@ -41,12 +42,12 @@ def default_model_dir() -> Path:
     bundle = _bundle_root()
     if bundle is not None:
         bundled = bundle / "models" / "openwakeword"
-        if (bundled / "hey_kortik.onnx").exists():
+        if (bundled / MODEL_FILENAME).exists():
             return bundled
 
     here = Path(__file__).resolve()
     repo_candidate = here.parents[2] / "models" / "openwakeword"
-    if (repo_candidate / "hey_kortik.onnx").exists():
+    if (repo_candidate / MODEL_FILENAME).exists():
         return repo_candidate
 
     base = os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
@@ -102,7 +103,7 @@ class OpenWakeWordKws:
         from openwakeword.model import Model
 
         self._model = Model(
-            wakeword_models=[str(self.model_dir / "hey_kortik.onnx")],
+            wakeword_models=[str(self.model_dir / MODEL_FILENAME)],
             inference_framework="onnx",
             melspec_model_path=str(self.model_dir / "melspectrogram.onnx"),
             embedding_model_path=str(self.model_dir / "embedding_model.onnx"),
@@ -112,7 +113,7 @@ class OpenWakeWordKws:
         # da ne „pojede" pocetak prve reci „Hey".
         self._model.predict(np.zeros(FRAME_SAMPLES * 5, dtype=np.int16))
         logger.info(
-            "OpenWakeWord spreman (threshold=%.2f, model=hey_kortik)", self.threshold
+            "OpenWakeWord spreman (threshold=%.2f, model=hey_kortik_v3)", self.threshold
         )
         return self
 
