@@ -27,12 +27,14 @@ class ListenerService:
         read_timeout: float = 0.5,
         on_level: Optional[Callable[[int], Any]] = None,
         on_error: Optional[Callable[[str], Any]] = None,
+        false_positive_collector: Any = None,
     ):
         self.core = core
         self.capture = capture
         self.on_action = on_action
         self.on_level = on_level
         self.on_error = on_error
+        self.false_positive_collector = false_positive_collector
         self.read_timeout = float(read_timeout)
         self._running = False
         self._task: Optional[asyncio.Task] = None
@@ -67,6 +69,8 @@ class ListenerService:
             self.capture.stop()
         except Exception:
             pass
+        if self.false_positive_collector:
+            self.false_positive_collector.clear()
         logger.info("Listener servis zaustavljen.")
 
     async def _loop(self) -> None:
@@ -131,10 +135,16 @@ class ListenerService:
             except Exception:
                 pass
 
+        if self.false_positive_collector:
+            self.false_positive_collector.feed(chunk)
         action = self.core.process_chunk(chunk)
         if not action:
             return
 
+        if action.kind == "wake" and self.false_positive_collector:
+            kws = self.core.kws
+            self.false_positive_collector.wake(action.keyword, getattr(kws, "last_score", None),
+                                               getattr(kws, "threshold", None))
         await self._emit(action)
 
         if action.kind == "utterance":

@@ -172,6 +172,7 @@ class OpenWakeWordKws:
             return None
 
         if best >= self.threshold:
+            self.last_score = best
             logger.info("Wake word detektovan: hey_kortik (skor=%.3f)", best)
             self.reset()
             return WAKE_LABEL

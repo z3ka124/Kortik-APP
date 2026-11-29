@@ -97,6 +97,7 @@ class UiSignals(QObject):
     listen_level = Signal(int)
     hotkey_pressed = Signal()
     hotkey_released = Signal()
+    false_positive_pressed = Signal()
 
 
 class MainWindow(QMainWindow):
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
         self.pending_update: Optional[Dict[str, Any]] = None
         self.listener_service: Any = None
         self._hotkey: Any = None
+        self._false_positive_hotkey: Any = None
         self._restore_listening_pending = False
 
         self.signals = UiSignals()
@@ -171,6 +173,7 @@ class MainWindow(QMainWindow):
         self.signals.listen_level.connect(self._on_listen_level)
         self.signals.hotkey_pressed.connect(self._on_hotkey_pressed)
         self.signals.hotkey_released.connect(self._on_hotkey_released)
+        self.signals.false_positive_pressed.connect(self._on_false_positive_pressed)
 
     @staticmethod
     def _set_status(label: QLabel, text: str, kind: str = "") -> None:
@@ -643,6 +646,15 @@ class MainWindow(QMainWindow):
         self.trigger_label = QLabel(tr("trigger_key_label"))
         form.addRow(self.trigger_label, trigger_row)
 
+        self.false_positive_check = QCheckBox(tr("fp_enable"))
+        self.false_positive_check.setChecked(getattr(self.settings, "false_positive_enabled", False))
+        self.false_positive_check.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
+        form.addRow("", self.false_positive_check)
+        self.false_positive_key = QLineEdit(getattr(self.settings, "false_positive_hotkey", "CTRL+SHIFT+F8"))
+        self.false_positive_key.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
+        self.false_positive_label = QLabel(tr("fp_hotkey"))
+        form.addRow(self.false_positive_label, self.false_positive_key)
+
         self.sound_check = QCheckBox(tr("sound_effects_label"))
         self.sound_check.setChecked(getattr(self.settings, "sound_effects", True))
         form.addRow("", self.sound_check)
@@ -724,6 +736,10 @@ class MainWindow(QMainWindow):
             self.trigger_label.setText(tr("trigger_key_label"))
             self.trigger_key_edit.setPlaceholderText(tr("trigger_key_placeholder"))
             self.trigger_key_edit.setToolTip(tr("trigger_key_tooltip"))
+            self.false_positive_check.setText(tr("fp_enable"))
+            self.false_positive_label.setText(tr("fp_hotkey"))
+            self.false_positive_check.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
+            self.false_positive_key.setToolTip(self.false_positive_check.toolTip())
             self.sound_check.setText(tr("sound_effects_label"))
             self.only_vc_check.setText(tr("listen_only_vc_label"))
             self.autostart_check.setText(tr("autostart_label"))
@@ -1238,12 +1254,17 @@ class MainWindow(QMainWindow):
             recorder = UtteranceRecorder(VadConfig())
             core = ListenerCore(kws, recorder, stt)
             capture = MicrophoneCapture(device=self.mic_combo.currentData() or None)
+            collector = None
+            if self.settings.false_positive_enabled:
+                from app.core.false_positive import FalsePositiveCollector
+                collector = FalsePositiveCollector(self.paths.root / "false_positives")
             self.listener_service = ListenerService(
                 core,
                 capture,
                 on_action=self._handle_listener_action,
                 on_level=lambda level: self.signals.listen_level.emit(int(level)),
                 on_error=lambda msg: self.signals.listener_event.emit({"kind": "error", "text": str(msg)}),
+                false_positive_collector=collector,
             )
             self.runner.submit(self._start_listener_service(self.listener_service))
             self.listen_check.blockSignals(True)
@@ -1361,6 +1382,12 @@ class MainWindow(QMainWindow):
                 f"🎙️ Komanda: {payload.get('command')} {payload.get('query')}".strip(),
                 "ok",
             )
+        elif kind == "fp_saved":
+            self._set_status(self.voice_label, tr("fp_saved").format(path=payload.get("path", "")), "ok")
+        elif kind == "fp_missing":
+            self._set_status(self.voice_label, tr("fp_missing"), "warn")
+        elif kind == "fp_error":
+            self._set_status(self.voice_label, tr("fp_error").format(error=payload.get("text", "")), "err")
         elif kind == "start_error":
             if payload.get("service") is self.listener_service:
                 self._stop_listening()
@@ -1388,6 +1415,18 @@ class MainWindow(QMainWindow):
             except ValueError as exc:
                 QMessageBox.warning(self, "Trigger taster", f"Neispravan taster: {exc}")
                 return
+        fp_key = self.false_positive_key.text().strip()
+        if self.false_positive_check.isChecked():
+            try:
+                from app.system.hotkey import normalize_hotkey
+                fp_key = normalize_hotkey(fp_key)
+                if fp_key == trigger_key:
+                    raise ValueError(tr("fp_conflict"))
+            except ValueError as exc:
+                QMessageBox.warning(self, tr("fp_hotkey"), str(exc))
+                return
+        self.settings.false_positive_enabled = self.false_positive_check.isChecked()
+        self.settings.false_positive_hotkey = fp_key
         self.settings.trigger_key = trigger_key
         self.settings.trigger_mode = self.trigger_mode_combo.currentData() or "push_to_talk"
         self.settings.sound_effects = self.sound_check.isChecked()
@@ -1474,31 +1513,57 @@ class MainWindow(QMainWindow):
         if result is not None:
             await self._handle_listener_action(result)
 
-    def _apply_hotkey(self) -> None:
-        self._remove_hotkey()
-        key = (getattr(self.settings, "trigger_key", "") or "").strip()
-        if not key:
+    def _on_false_positive_pressed(self) -> None:
+        service = self.listener_service
+        if service is not None:
+            self.runner.submit(self._save_false_positive(service))
+
+    async def _save_false_positive(self, service: Any) -> None:
+        collector = getattr(service, "false_positive_collector", None)
+        if collector is None or not service.is_running:
             return
         try:
-            from app.system.hotkey import GlobalHotkey
-
-            self._hotkey = GlobalHotkey(
-                on_press=lambda: self.signals.hotkey_pressed.emit(),
-                on_release=lambda: self.signals.hotkey_released.emit(),
-            )
-            self._hotkey.start(key)
-            self.logger.info("Globalni taster registrovan: %s", key)
+            path = collector.save_last()
+            self.signals.listener_event.emit({"kind": "fp_saved", "path": str(path)} if path
+                                             else {"kind": "fp_missing"})
         except Exception as exc:
-            self.logger.warning("Globalni taster nije registrovan (%s): %s", key, exc)
+            self.logger.warning("False positive nije sačuvan: %s", exc)
+            self.signals.listener_event.emit({"kind": "fp_error", "text": str(exc)})
+
+    def _apply_hotkey(self) -> None:
+        self._remove_hotkey()
+        from app.system.hotkey import GlobalHotkey
+        key = (getattr(self.settings, "trigger_key", "") or "").strip()
+        if key:
+            try:
+                self._hotkey = GlobalHotkey(
+                    on_press=lambda: self.signals.hotkey_pressed.emit(),
+                    on_release=lambda: self.signals.hotkey_released.emit(),
+                )
+                self._hotkey.start(key)
+                self.logger.info("Globalni taster registrovan: %s", key)
+            except Exception as exc:
+                self.logger.warning("Globalni taster nije registrovan (%s): %s", key, exc)
+        if self.settings.false_positive_enabled:
+            key = self.settings.false_positive_hotkey
+            try:
+                self._false_positive_hotkey = GlobalHotkey(
+                    on_press=lambda: self.signals.false_positive_pressed.emit())
+                self._false_positive_hotkey.start(key)
+                self.logger.info("False positive taster registrovan: %s", key)
+            except Exception as exc:
+                self.logger.warning("False positive taster nije registrovan (%s): %s", key, exc)
+                self.signals.listener_event.emit({"kind": "fp_error", "text": str(exc)})
 
     def _remove_hotkey(self) -> None:
-        hotkey = getattr(self, "_hotkey", None)
-        if hotkey is not None:
-            try:
-                hotkey.stop()
-            except Exception:
-                pass
-            self._hotkey = None
+        for name in ("_hotkey", "_false_positive_hotkey"):
+            hotkey = getattr(self, name, None)
+            if hotkey is not None:
+                try:
+                    hotkey.stop()
+                except Exception:
+                    pass
+                setattr(self, name, None)
 
     def _open_dashboard(self) -> None:
         QDesktopServices.openUrl(QUrl("https://kortikbot.xyz/user/listener"))
