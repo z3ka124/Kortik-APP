@@ -143,6 +143,7 @@ if ($installer -and (Test-Path $installer) -and $env:LISTENER_UPDATE_SIGNING_KEY
         --url "$CdnBase/KortikListener-$Version-setup.exe" `
         --notes "Kortik Listener $Version" `
         --out listener_app_manifest.json
+    if ($LASTEXITCODE -ne 0) { throw "Generisanje update manifesta nije uspelo." }
     Write-Host "   manifest: listener_app_manifest.json (kopiraj pored backend main.py)"
 } else {
     Write-Host "   preskočeno (nema CdnBase ili LISTENER_UPDATE_SIGNING_KEY)"

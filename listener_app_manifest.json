@@ -1,12 +1,12 @@
 {
-  "version": "1.2.3",
+  "version": "1.2.5",
   "min_version": "0.1.0",
   "channel": "stable",
   "platform": "win-x64",
-  "url": "https://github.com/z3ka124/Kortik-APP/releases/download/listener-v1.2.3/KortikListener-1.2.3-setup.exe",
-  "sha256": "b09fab7e7a6ccf50c8faef5aa1225758da0f7adf436c7f7159434595c2fd2928",
-  "size": 128733756,
-  "notes": "Kortik Listener 1.2.3",
-  "published_at": "2026-11-25T18:54:49Z",
-  "sig": "428d55accb6f1ddb3c95d7afd7841f6ec03924c6eabe310071f16321d05d15abd9b8702c357cef1e7dac6f56067ba5c136f423021ea19bb205da104e021ddd0d"
+  "url": "https://github.com/z3ka124/Kortik-APP/releases/download/listener-v1.2.5/KortikListener-1.2.5-setup.exe",
+  "sha256": "ea4a748eaa71b201d492f20df9f2bee07de0485f66a529c344f79069b6b06d03",
+  "size": 128731604,
+  "notes": "Kortik Listener 1.2.5",
+  "published_at": "2026-12-03T09:30:55Z",
+  "sig": "e0e8df14da2a991182e2628dc5d9d46805a1a7fb386180e14bef630ac9602a8bb72b85999952a080b60e7c81900530ff9871ae893974f649b3187a5f2cc1ac0e"
 }

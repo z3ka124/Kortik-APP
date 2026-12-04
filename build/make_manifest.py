@@ -33,7 +33,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.updater.manifest import canonical_manifest  # noqa: E402
+from app.updater.manifest import canonical_manifest, verify_signature  # noqa: E402
 
 
 def file_sha256(path: Path) -> str:
@@ -113,6 +113,9 @@ def main() -> int:
         args.published_at,
     )
     manifest["sig"] = sign(manifest, key_hex)
+    public_key = os.getenv("LISTENER_UPDATE_PUBKEY", "").strip()
+    if public_key and not verify_signature(manifest, public_key)[0]:
+        raise SystemExit("Potpis manifesta ne odgovara ključu LISTENER_UPDATE_PUBKEY.")
 
     out = args.out if args.out.is_absolute() else PROJECT_ROOT / args.out
     out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
