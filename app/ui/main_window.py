@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -38,11 +40,12 @@ from app.net.api import ApiError, ListenerApi
 from app.phrases import configure_phrases, recent_phrases, record_phrase
 from app.security.storage import SecretStore
 from app.ui.async_runner import AsyncRunner
+from app.ui.command_history import CommandHistory
 from app.updater.manifest import needs_update, validate_manifest
 from app.version import APP_NAME, APP_VERSION, PLATFORM, UPDATE_CHANNEL, UPDATE_PUBLIC_KEY_HEX
 
 STYLE = """
-QMainWindow, QWidget { background: #101011; color: #ededee; font-family: "Segoe UI"; font-size: 13px; }
+QMainWindow, QWidget { background: #111119; color: #f4f4f5; font-family: "Segoe UI"; font-size: 14px; }
 QLabel { background: transparent; }
 QLabel#title { font-size: 24px; font-weight: 600; color: #fafafa; }
 QLabel#subtitle { color: #a3a3a8; }
@@ -51,16 +54,17 @@ QLabel#pill { background: #202023; color: #d8d8dc; border: 1px solid #38383d; bo
 QLabel#ok { color: #9ac7b1; }
 QLabel#warn { color: #dcc79d; }
 QLabel#err { color: #e0a6a6; }
-QPushButton { background: #e8e8ea; color: #151517; border: 1px solid #e8e8ea; border-radius: 6px; padding: 8px 14px; font-weight: 600; }
-QPushButton:hover { background: #ffffff; }
-QPushButton:pressed { background: #c8c8cc; }
+QPushButton { background: #7650d2; color: #ffffff; border: 1px solid #7650d2; border-radius: 8px; padding: 8px 14px; font-weight: 600; }
+QPushButton:hover { background: #6842c5; }
+QPushButton:pressed { background: #5835ac; }
+QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus { border: 2px solid #c4b5fd; }
 QPushButton:disabled { background: #242426; border-color: #303034; color: #77777d; }
 QPushButton#ghost { background: #1c1c1f; border: 1px solid #39393e; color: #e0e0e3; }
 QPushButton#ghost:hover { background: #29292d; border-color: #55555b; }
 QLineEdit, QComboBox { background: #18181b; border: 1px solid #39393e; border-radius: 6px; padding: 7px; selection-background-color: #645a88; }
 QLineEdit:focus, QComboBox:focus { border: 1px solid #9b92b6; }
 QComboBox QAbstractItemView { background: #202023; selection-background-color: #3e3b4a; color: #ffffff; }
-QGroupBox { background: #18181a; border: 1px solid #303034; border-radius: 7px; margin-top: 14px; padding: 14px; font-weight: 600; }
+QGroupBox { background: #171720; border: 1px solid #353545; border-radius: 12px; margin-top: 14px; padding: 14px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 6px; color: #ceced2; }
 QProgressBar { background: #303034; border: none; border-radius: 3px; }
 QProgressBar::chunk { background: #a69ac5; border-radius: 3px; }
@@ -140,7 +144,10 @@ class MainWindow(QMainWindow):
         configure_phrases(self.paths.logs)
 
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
-        self.resize(940, 660)
+        screen = self.screen()
+        available = screen.availableGeometry() if screen else None
+        self.resize(min(940, available.width() - 24) if available else 940,
+                    min(660, available.height() - 64) if available else 660)
         self.setStyleSheet(STYLE)
 
         self.stack = QStackedWidget()
@@ -187,7 +194,7 @@ class MainWindow(QMainWindow):
         creds = self.store.load() or {}
         if creds.get("device_secret") and creds.get("refresh_token"):
             self.stack.setCurrentWidget(self.dashboard_scroll)
-            self._set_status(self.conn_status, "Obnavljam sesiju…", "warn")
+            self._set_status(self.conn_status, tr("session_restoring"), "warn")
             self.runner.submit(self._task_refresh_session())
         else:
             self.stack.setCurrentWidget(self.connect_page)
@@ -267,17 +274,20 @@ class MainWindow(QMainWindow):
         self.runner.submit(self._task_command(command, query))
 
     async def _task_command(self, command: str, query: str) -> None:
+        start = time.perf_counter()
+        generation = self.command_history.generation
         try:
             token = await self._ensure_token()
             secret = (self.store.load() or {}).get("device_secret") or ""
             result = await self.api.send_command(token, secret, command, query)
-            self.signals.command_result.emit(result)
         except ApiError as e:
-            self.signals.command_result.emit(
-                {"status": e.code, "message": e.message, "http_status": e.status}
-            )
+            result = {"status": e.code, "message": e.message, "http_status": e.status}
         except Exception as e:
-            self.signals.command_result.emit({"status": "error", "message": str(e), "http_status": 0})
+            result = {"status": "error", "message": str(e), "http_status": 0}
+        self.signals.command_result.emit({
+            **result, "_history_command": command, "_history_generation": generation,
+            "_latency_ms": round((time.perf_counter() - start) * 1000),
+        })
 
     # ── Prijava buga ────────────────────────────────────────────────────────
     def _report_bug(self) -> None:
@@ -304,7 +314,7 @@ class MainWindow(QMainWindow):
         self.runner.submit(
             self._task_report_bug(
                 message,
-                recent_phrases(),
+                recent_phrases() if self.settings.diagnostic_phrases_enabled else [],
                 os_info,
                 log_tail,
             )
@@ -355,10 +365,7 @@ class MainWindow(QMainWindow):
 
         self.conn_title = QLabel(APP_NAME)
         self.conn_title.setObjectName("title")
-        self.conn_subtitle = QLabel(
-            "Upari ovaj računar sa svojim Discord nalogom. Wake word i prepoznavanje "
-            "komandi mogu da rade lokalno ili preko cloud prepoznavanja, prema tvom izboru."
-        )
+        self.conn_subtitle = QLabel(tr("pairing_intro"))
         self.conn_subtitle.setWordWrap(True)
         self.conn_subtitle.setObjectName("subtitle")
         layout.addWidget(self.conn_title)
@@ -380,6 +387,7 @@ class MainWindow(QMainWindow):
         self.code_label = QLabel("——————")
         self.code_label.setObjectName("code")
         self.code_label.setAlignment(Qt.AlignCenter)
+        self.code_label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         box_layout.addWidget(self.code_label)
         self.code_hint = QLabel(tr("pairing_hint"))
         self.code_hint.setObjectName("subtitle")
@@ -390,6 +398,11 @@ class MainWindow(QMainWindow):
         self.open_dash_btn.setEnabled(False)
         self.open_dash_btn.clicked.connect(self._open_verification_uri)
         box_layout.addWidget(self.open_dash_btn)
+        self.copy_code_btn = QPushButton(tr("pairing_copy"))
+        self.copy_code_btn.setObjectName("ghost")
+        self.copy_code_btn.setEnabled(False)
+        self.copy_code_btn.clicked.connect(self._copy_pairing_code)
+        box_layout.addWidget(self.copy_code_btn)
         layout.addWidget(self.connect_box)
 
         self.conn_status = QLabel("")
@@ -398,6 +411,7 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
 
         self._verification_uri = ""
+        self._pairing_code = ""
         self.connect_page = page
         return page
 
@@ -407,7 +421,7 @@ class MainWindow(QMainWindow):
         self.settings.device_name = name
         save_settings(self.paths, self.settings)
         self.pair_btn.setEnabled(False)
-        self._set_status(self.conn_status, "Započinjem uparivanje…", "warn")
+        self._set_status(self.conn_status, tr("pairing_starting"), "warn")
         self.runner.submit(self._task_pair(name))
 
     async def _task_pair(self, name: str) -> None:
@@ -420,22 +434,53 @@ class MainWindow(QMainWindow):
                     "expires_in": session.expires_in,
                 }
             )
-            data = await self.flow.wait_for_token()
+            data = await self.flow.wait_for_token(
+                on_tick=lambda seconds: self.signals.pairing_code.emit({"seconds_left": seconds}),
+            )
             self.signals.pairing_done.emit(data)
         except ApiError as e:
-            self.signals.pairing_error.emit(e.message)
-        except Exception as e:
-            self.signals.pairing_error.emit(f"Uparivanje nije uspelo: {e}")
+            self.logger.info("Pairing failed with HTTP %s (%s)", e.status, e.code)
+            invalid = e.status in (404, 409, 410) or e.code in ("invalid_code", "expired_token", "pairing_timeout")
+            key = "pairing_expired" if e.code == "pairing_timeout" else "pairing_invalid" if invalid else "pairing_unavailable"
+            self.signals.pairing_error.emit(tr(key))
+        except Exception:
+            self.logger.exception("Pairing failed")
+            self.signals.pairing_error.emit(tr("pairing_unavailable"))
 
     def _on_pairing_code(self, data: dict) -> None:
-        self.code_label.setText(" ".join(str(data.get("user_code") or "")))
-        self._verification_uri = str(data.get("verification_uri") or "")
-        self.open_dash_btn.setEnabled(bool(self._verification_uri))
+        if "user_code" in data:
+            self._pairing_code = str(data.get("user_code") or "")
+            self.code_label.setText(" ".join(self._pairing_code))
+            self.code_hint.setText(tr("pairing_ready_hint"))
+            candidate = QUrl(str(data.get("verification_uri") or ""))
+            self._verification_uri = candidate.toString() if candidate.scheme() == "https" and candidate.host() else ""
+            self.open_dash_btn.setEnabled(bool(self._verification_uri))
+            self.copy_code_btn.setEnabled(bool(self._pairing_code))
+        seconds = data.get("seconds_left", data.get("expires_in", 0))
+        if seconds <= 0:
+            self._clear_pairing_code()
+            self.code_label.setText("——————")
+            self._set_status(self.conn_status, tr("pairing_expired"), "warn")
+            return
+        minutes, seconds = divmod(seconds, 60)
         self._set_status(
             self.conn_status,
-            "Čekam potvrdu na dashboardu… (kod važi 10 minuta)",
+            tr("pairing_countdown", time=f"{minutes}:{seconds:02d}"),
             "warn",
         )
+
+    def _copy_pairing_code(self) -> None:
+        if self._pairing_code:
+            QApplication.clipboard().setText(self._pairing_code)
+            self.copy_code_btn.setText(tr("pairing_copied"))
+
+    def _clear_pairing_code(self) -> None:
+        self._pairing_code = ""
+        self._verification_uri = ""
+        self.open_dash_btn.setEnabled(False)
+        self.copy_code_btn.setEnabled(False)
+        self.copy_code_btn.setText(tr("pairing_copy"))
+        self.code_hint.setText(tr("pairing_hint"))
 
     def _open_verification_uri(self) -> None:
         if self._verification_uri:
@@ -443,19 +488,21 @@ class MainWindow(QMainWindow):
 
     def _on_pairing_done(self, data: dict) -> None:
         self.pair_btn.setEnabled(True)
+        self._clear_pairing_code()
         self.code_label.setText("✅")
-        self._set_status(self.conn_status, "Uređaj je uspešno uparen.", "ok")
+        self._set_status(self.conn_status, tr("pairing_success"), "ok")
         self.signals.auth_ready.emit(data)
 
     def _on_pairing_error(self, message: str) -> None:
         self.pair_btn.setEnabled(True)
+        self._clear_pairing_code()
+        self.code_label.setText("——————")
         self._set_status(self.conn_status, message, "err")
 
     def _on_auth_ready(self, data: dict) -> None:
         self.stack.setCurrentWidget(self.dashboard_scroll)
         self.heartbeat_timer.start()
-        user_id = (data or {}).get("user_id")
-        self.user_label.setText(f"Discord ID: {user_id}" if user_id else "Ulogovan")
+        self.user_label.setText(tr("connected_device", device=self.settings.device_name or APP_NAME))
         self.runner.submit(self._heartbeat_once())
 
         # Vrati prethodno stanje slusanja (bez modalnih dijaloga — ne blokira start).
@@ -490,7 +537,7 @@ class MainWindow(QMainWindow):
         header.addWidget(self.report_btn)
         layout.addLayout(header)
 
-        self.user_label = QLabel("Ulogovan")
+        self.user_label = QLabel(tr("session_restoring"))
         self.user_label.setObjectName("subtitle")
         layout.addWidget(self.user_label)
 
@@ -504,6 +551,10 @@ class MainWindow(QMainWindow):
         for widget in (self.bot_label, self.vc_label, self.busy_label, self.plugin_label, self.voice_label):
             status_layout.addWidget(widget)
         layout.addWidget(self.status_box)
+        self.activation_hint = QLabel(tr("activation_hint"))
+        self.activation_hint.setObjectName("title")
+        self.activation_hint.setWordWrap(True)
+        layout.addWidget(self.activation_hint)
 
         listen_row = QHBoxLayout()
         self.listen_check = QCheckBox(tr("listen_wake_checkbox"))
@@ -543,11 +594,20 @@ class MainWindow(QMainWindow):
         self.command_status.setWordWrap(True)
         cmd_layout.addWidget(self.command_status)
         layout.addWidget(self.cmd_box)
+        self.command_history = CommandHistory()
+        layout.addWidget(self.command_history)
 
         self.settings_box = QGroupBox(tr("settings_box_title"))
         form = QFormLayout(self.settings_box)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.advanced_box = QGroupBox(tr("settings_advanced"))
+        advanced_form = QFormLayout(self.advanced_box)
+        advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         mic_row = QHBoxLayout()
         self.mic_combo = QComboBox()
+        self.mic_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.mic_combo.setMinimumContentsLength(16)
+        self.mic_combo.currentTextChanged.connect(self.mic_combo.setToolTip)
         mic_row.addWidget(self.mic_combo, 1)
         mic_refresh = QPushButton("↻")
         mic_refresh.setObjectName("ghost")
@@ -581,7 +641,7 @@ class MainWindow(QMainWindow):
         self.stt_combo.setCurrentText(self.settings.stt_mode)
         self.stt_combo.currentTextChanged.connect(self._on_stt_mode_changed)
         self.stt_mode_label = QLabel(tr("stt_mode_label"))
-        form.addRow(self.stt_mode_label, self.stt_combo)
+        advanced_form.addRow(self.stt_mode_label, self.stt_combo)
         self.model_size_combo = QComboBox()
         self.model_size_combo.addItems(["small", "base", "tiny"])
         self.model_size_combo.setCurrentText(getattr(self.settings, "stt_model_size", "small"))
@@ -591,7 +651,7 @@ class MainWindow(QMainWindow):
             "tiny = najmanje RAM-a (~39 MB), slabija tačnost"
         )
         self.model_size_label = QLabel(tr("model_size_label"))
-        form.addRow(self.model_size_label, self.model_size_combo)
+        advanced_form.addRow(self.model_size_label, self.model_size_combo)
         self.cloud_model_combo = QComboBox()
         self.cloud_model_combo.addItem("Large Turbo (brži)", "whisper-large-v3-turbo")
         self.cloud_model_combo.addItem("Large (najtačniji)", "whisper-large-v3")
@@ -605,7 +665,7 @@ class MainWindow(QMainWindow):
             "Large = najtačniji, malo sporiji."
         )
         self.cloud_model_label = QLabel(tr("cloud_model_label"))
-        form.addRow(self.cloud_model_label, self.cloud_model_combo)
+        advanced_form.addRow(self.cloud_model_label, self.cloud_model_combo)
 
         self.lang_combo = QComboBox()
         for code, name in SUPPORTED_LANGUAGES.items():
@@ -626,7 +686,7 @@ class MainWindow(QMainWindow):
         self.sens_slider.setValue(int(round(self.settings.sensitivity * 100)))
         self.sens_slider.setToolTip(tr("sens_tooltip"))
         self.sens_label = QLabel(tr("sens_label"))
-        form.addRow(self.sens_label, self.sens_slider)
+        advanced_form.addRow(self.sens_label, self.sens_slider)
 
         self.trigger_key_edit = QLineEdit()
         self.trigger_key_edit.setText(getattr(self.settings, "trigger_key", "") or "")
@@ -649,11 +709,15 @@ class MainWindow(QMainWindow):
         self.false_positive_check = QCheckBox(tr("fp_enable"))
         self.false_positive_check.setChecked(getattr(self.settings, "false_positive_enabled", False))
         self.false_positive_check.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
-        form.addRow("", self.false_positive_check)
+        advanced_form.addRow("", self.false_positive_check)
         self.false_positive_key = QLineEdit(getattr(self.settings, "false_positive_hotkey", "CTRL+SHIFT+F8"))
         self.false_positive_key.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
         self.false_positive_label = QLabel(tr("fp_hotkey"))
-        form.addRow(self.false_positive_label, self.false_positive_key)
+        advanced_form.addRow(self.false_positive_label, self.false_positive_key)
+        self.diagnostic_phrases_check = QCheckBox(tr("diagnostic_phrases"))
+        self.diagnostic_phrases_check.setChecked(self.settings.diagnostic_phrases_enabled)
+        self.diagnostic_phrases_check.setToolTip(tr("diagnostic_phrases_help"))
+        advanced_form.addRow("", self.diagnostic_phrases_check)
 
         self.sound_check = QCheckBox(tr("sound_effects_label"))
         self.sound_check.setChecked(getattr(self.settings, "sound_effects", True))
@@ -667,8 +731,35 @@ class MainWindow(QMainWindow):
         self.save_btn = QPushButton(tr("save_settings_btn"))
         self.save_btn.setObjectName("ghost")
         self.save_btn.clicked.connect(self._save_settings_ui)
-        form.addRow("", self.save_btn)
         layout.addWidget(self.settings_box)
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText(tr("settings_advanced"))
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.advanced_toggle.setArrowType(Qt.RightArrow)
+        self.advanced_toggle.toggled.connect(self.advanced_box.setVisible)
+        self.advanced_toggle.toggled.connect(
+            lambda opened: self.advanced_toggle.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
+        )
+        self.advanced_box.hide()
+        layout.addWidget(self.advanced_toggle)
+        layout.addWidget(self.advanced_box)
+        layout.addWidget(self.save_btn)
+
+        self.ecosystem_box = QGroupBox(tr("ecosystem_title"))
+        ecosystem_layout = QVBoxLayout(self.ecosystem_box)
+        self.ecosystem_links = []
+        for key, url in (
+            ("ecosystem_bot", "https://kortikbot.xyz"),
+            ("ecosystem_dashboard", "https://kortikbot.xyz/user/home"),
+            ("ecosystem_ai", "https://ai.kortikbot.xyz"),
+        ):
+            link = QPushButton(tr(key))
+            link.setObjectName("ghost")
+            link.clicked.connect(lambda _checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
+            ecosystem_layout.addWidget(link)
+            self.ecosystem_links.append((link, key))
+        layout.addWidget(self.ecosystem_box)
 
         self.update_label = QLabel(tr("checking_updates"))
         self.update_label.setWordWrap(True)
@@ -704,27 +795,42 @@ class MainWindow(QMainWindow):
 
         # Connect page
         if hasattr(self, "device_name_label"):
+            self.conn_subtitle.setText(tr("pairing_intro"))
             self.device_name_label.setText(tr("device_name_label"))
             self.device_name_edit.setPlaceholderText(tr("device_name_placeholder"))
             self.pair_btn.setText(tr("pair_device_btn"))
             self.connect_box.setTitle(tr("pairing_box_title"))
             self.open_dash_btn.setText(tr("open_dashboard_btn"))
-            if not self.pair_btn.isEnabled():
+            self.copy_code_btn.setText(tr("pairing_copy"))
+            if self._pairing_code:
+                self.code_hint.setText(tr("pairing_ready_hint"))
+            elif not self.pair_btn.isEnabled():
                 self.code_hint.setText(tr("pairing_waiting"))
             else:
                 self.code_hint.setText(tr("pairing_hint"))
 
         # Dashboard page
         if hasattr(self, "status_box"):
+            self.user_label.setText(tr("connected_device", device=self.settings.device_name or APP_NAME)
+                                    if self.access_token else tr("session_restoring"))
             self.status_box.setTitle(tr("status_box_title"))
             self.cmd_box.setTitle(tr("test_cmd_box"))
+            self.command_history.retranslate()
             self.settings_box.setTitle(tr("settings_box_title"))
+            self.advanced_box.setTitle(tr("settings_advanced"))
+            self.advanced_toggle.setText(tr("settings_advanced"))
+            self.activation_hint.setText(tr("activation_hint"))
+            self.ecosystem_box.setTitle(tr("ecosystem_title"))
+            for link, key in self.ecosystem_links:
+                link.setText(tr(key))
             self.command_edit.setPlaceholderText(tr("test_cmd_placeholder"))
             self.send_btn.setText(tr("send_btn"))
             self.listen_check.setText(tr("listen_wake_checkbox"))
             self.listen_btn.setText(tr("listen_btn_stop") if self.listener_service else tr("listen_btn_start"))
             self.listen_level.setToolTip(tr("listen_mic_level_tooltip"))
             self.mic_label.setText(tr("mic_label"))
+            if self.mic_combo.count():
+                self.mic_combo.setItemText(0, tr("mic_system_default"))
             self.mic_test_btn.setText(tr("mic_test_btn"))
             self.stt_mode_label.setText(tr("stt_mode_label"))
             self.model_size_label.setText(tr("model_size_label"))
@@ -737,6 +843,8 @@ class MainWindow(QMainWindow):
             self.trigger_key_edit.setPlaceholderText(tr("trigger_key_placeholder"))
             self.trigger_key_edit.setToolTip(tr("trigger_key_tooltip"))
             self.false_positive_check.setText(tr("fp_enable"))
+            self.diagnostic_phrases_check.setText(tr("diagnostic_phrases"))
+            self.diagnostic_phrases_check.setToolTip(tr("diagnostic_phrases_help"))
             self.false_positive_label.setText(tr("fp_hotkey"))
             self.false_positive_check.setToolTip(tr("fp_tooltip").format(path=str(self.paths.root / "false_positives")))
             self.false_positive_key.setToolTip(self.false_positive_check.toolTip())
@@ -824,15 +932,17 @@ class MainWindow(QMainWindow):
             self._set_status(self.voice_label, tr("listening_stopped"), "warn")
             self.listen_btn.setText(tr("listen_btn_start"))
 
-        user_id = data.get("user_id")
-        if user_id:
-            device_id = data.get('device_id', '')
-            self.user_label.setText(tr("device_info", user_id=user_id, device_id=device_id))
+        if data.get("user_id"):
+            self.user_label.setText(tr("connected_device", device=self.settings.device_name or APP_NAME))
 
     def _on_command_result(self, data: dict) -> None:
         status = str(data.get("status") or "error")
         message = str(data.get("message") or "")
         code = str(data.get("code") or status)
+        if "_history_command" in data:
+            self.command_history.append_result(
+                data["_history_command"], status, code, data.get("_latency_ms"), data.get("_history_generation"),
+            )
 
         if status == "received":
             self._set_status(self.command_status, f"📨 {message or tr('report_sent')}", "ok")
@@ -851,7 +961,7 @@ class MainWindow(QMainWindow):
                 text += tr("cmd_retry_in", seconds=retry)
             self._set_status(self.command_status, f"🎧 {text}", "warn")
         else:
-            err_text = message or tr(f"err_{code}", default=code)
+            err_text = tr(f"err_{code}", default=tr("command_failed"))
             is_warn = status in ("not_in_voice", "missing_query", "unsupported_command", "too_fast", "rate_limited", "disabled", "no_dj_role", "missing_permission", "ambiguous_user", "target_not_in_voice", "target_not_found", "hierarchy_error")
             self._set_status(self.command_status, f"⚠️ {err_text}" if is_warn else f"❌ {err_text}", "warn" if is_warn else "err")
 
@@ -1017,7 +1127,7 @@ class MainWindow(QMainWindow):
         current = self.settings.mic_device or ""
         self.mic_combo.blockSignals(True)
         self.mic_combo.clear()
-        self.mic_combo.addItem("Sistemski (podrazumevano)", "")
+        self.mic_combo.addItem(tr("mic_system_default"), "")
         for device in list_input_devices():
             # cuvamo INDEKS (tacan uredjaj), a prikazujemo ime
             self.mic_combo.addItem(f"{device['index']} — {device['name']}", str(device["index"]))
@@ -1323,7 +1433,7 @@ class MainWindow(QMainWindow):
         if kind == "wake":
             self.signals.listener_event.emit({"kind": "wake", "keyword": getattr(action, "keyword", "")})
         elif kind in ("wake_only", "text"):
-            if kind == "text":
+            if kind == "text" and self.settings.diagnostic_phrases_enabled:
                 try:
                     record_phrase(
                         getattr(action, "text", ""),
@@ -1426,6 +1536,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, tr("fp_hotkey"), str(exc))
                 return
         self.settings.false_positive_enabled = self.false_positive_check.isChecked()
+        self.settings.diagnostic_phrases_enabled = self.diagnostic_phrases_check.isChecked()
         self.settings.false_positive_hotkey = fp_key
         self.settings.trigger_key = trigger_key
         self.settings.trigger_mode = self.trigger_mode_combo.currentData() or "push_to_talk"

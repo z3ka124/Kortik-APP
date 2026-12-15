@@ -70,6 +70,7 @@ class Settings:
     # Način okidača: "push_to_talk" (drži taster dok snimaš) | "toggle" (uključi/isključi)
     trigger_mode: str = "push_to_talk"
     false_positive_enabled: bool = False
+    diagnostic_phrases_enabled: bool = False
     false_positive_hotkey: str = "CTRL+SHIFT+F8"
     # Zvučni efekti (wake word aktiviran + komanda prepoznata)
     sound_effects: bool = True
