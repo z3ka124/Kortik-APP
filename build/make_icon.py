@@ -1,6 +1,6 @@
 # c:\Kortik\Kortik-Listener-App\build\make_icon.py
 """
-Pravi assets/icon.ico iz Kortik logotipa (public/avatar.png).
+Pravi assets/icon.ico iz aktuelnog KortikBot logotipa.
 
     python build\\make_icon.py
 
@@ -15,8 +15,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REPO = PROJECT_ROOT.parent
 
 CANDIDATES = [
+    REPO / "Kortik-Bot" / "assets" / "kortik-avatar.png",
     REPO / "Kortik-Bot Dashabord" / "Kortik-Dahabord-Fronted" / "public" / "avatar.png",
-    REPO / "Kortik-Bot Dashabord" / "kortikai-frontend" / "public" / "avatar.png",
     PROJECT_ROOT / "assets" / "logo.png",
 ]
 OUT = PROJECT_ROOT / "assets" / "icon.ico"
@@ -49,7 +49,7 @@ def main() -> int:
         )
     )
     image.save(OUT, format="ICO", sizes=SIZES)
-    print(f"OK  {OUT}  (iz {source.name}, {len(SIZES)} veličina)")
+    print(f"OK  {OUT}  (iz {source.name}, {len(SIZES)} velicina)")
     return 0
 
 
