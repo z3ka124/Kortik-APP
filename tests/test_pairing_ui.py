@@ -55,11 +55,37 @@ class ListenerPairingUiTests(unittest.TestCase):
         self.window.stack.setCurrentWidget(self.window.dashboard_scroll)
         self.app.processEvents()
         self.assertTrue(self.window.advanced_box.isHidden())
+        self.assertTrue(self.window.advanced_tools.isHidden())
+        self.assertTrue(self.window.local_mode.isVisible())
+        self.assertTrue(self.window.mic_combo.isVisible())
         self.window.advanced_toggle.click()
         self.assertFalse(self.window.advanced_box.isHidden())
+        self.assertFalse(self.window.advanced_tools.isHidden())
+        self.assertEqual(self.window.settings.view_mode, "advanced")
         i18n.set_language("sr")
-        self.assertEqual(self.window.advanced_toggle.text(), tr("settings_advanced"))
-        self.assertNotEqual(self.window.advanced_toggle.text(), "Advanced settings")
+        self.assertEqual(self.window.advanced_toggle.text(), tr("view_advanced"))
+        self.assertNotEqual(self.window.advanced_toggle.text(), "Advanced")
+
+    def test_basic_save_leaves_advanced_edits_untouched(self):
+        from app.config import load_settings
+
+        self.window.stack.setCurrentWidget(self.window.dashboard_scroll)
+        self.window.advanced_toggle.click()
+        self.window.sens_slider.setValue(25)
+        self.window.basic_toggle.click()
+        self.window.cloud_mode.click()
+        self.window.mic_combo.addItem("Fixture microphone", "99")
+        self.window.mic_combo.setCurrentIndex(self.window.mic_combo.count() - 1)
+        self.window.save_btn.click()
+        saved = load_settings(self.window.paths)
+        self.assertEqual((saved.view_mode, saved.stt_mode, saved.mic_device), ("basic", "cloud", "99"))
+        self.assertEqual(saved.sensitivity, 0.75)
+        self.assertEqual(self.window.sens_slider.value(), 25)
+        self.window.advanced_toggle.click()
+        self.assertTrue(self.window.cloud_model_combo.isVisible())
+        self.assertFalse(self.window.model_size_combo.isVisible())
+        self.window.save_btn.click()
+        self.assertEqual(load_settings(self.window.paths).sensitivity, 0.25)
 
     def test_history_keeps_only_safe_fields_for_the_current_session(self):
         history = self.window.command_history

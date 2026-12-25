@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import platform as _platform
 import time
+from dataclasses import replace
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QFormLayout,
@@ -26,7 +28,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QStackedWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -41,43 +42,9 @@ from app.phrases import configure_phrases, recent_phrases, record_phrase
 from app.security.storage import SecretStore
 from app.ui.async_runner import AsyncRunner
 from app.ui.command_history import CommandHistory
+from app.ui.liquid_glass import GlassRim, STYLE, enable_desktop_acrylic
 from app.updater.manifest import needs_update, validate_manifest
 from app.version import APP_NAME, APP_VERSION, PLATFORM, UPDATE_CHANNEL, UPDATE_PUBLIC_KEY_HEX
-
-STYLE = """
-QMainWindow, QWidget { background: #111119; color: #f4f4f5; font-family: "Segoe UI"; font-size: 14px; }
-QLabel { background: transparent; }
-QLabel#title { font-size: 24px; font-weight: 600; color: #fafafa; }
-QLabel#subtitle { color: #a3a3a8; }
-QLabel#code { font-size: 32px; font-weight: 600; letter-spacing: 6px; color: #e3dfff; padding: 12px; }
-QLabel#pill { background: #202023; color: #d8d8dc; border: 1px solid #38383d; border-radius: 6px; padding: 5px 10px; }
-QLabel#ok { color: #9ac7b1; }
-QLabel#warn { color: #dcc79d; }
-QLabel#err { color: #e0a6a6; }
-QPushButton { background: #7650d2; color: #ffffff; border: 1px solid #7650d2; border-radius: 8px; padding: 8px 14px; font-weight: 600; }
-QPushButton:hover { background: #6842c5; }
-QPushButton:pressed { background: #5835ac; }
-QPushButton:focus, QToolButton:focus, QComboBox:focus, QLineEdit:focus { border: 2px solid #c4b5fd; }
-QPushButton:disabled { background: #242426; border-color: #303034; color: #77777d; }
-QPushButton#ghost { background: #1c1c1f; border: 1px solid #39393e; color: #e0e0e3; }
-QPushButton#ghost:hover { background: #29292d; border-color: #55555b; }
-QLineEdit, QComboBox { background: #18181b; border: 1px solid #39393e; border-radius: 6px; padding: 7px; selection-background-color: #645a88; }
-QLineEdit:focus, QComboBox:focus { border: 1px solid #9b92b6; }
-QComboBox QAbstractItemView { background: #202023; selection-background-color: #3e3b4a; color: #ffffff; }
-QGroupBox { background: #171720; border: 1px solid #353545; border-radius: 12px; margin-top: 14px; padding: 14px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 6px; color: #ceced2; }
-QProgressBar { background: #303034; border: none; border-radius: 3px; }
-QProgressBar::chunk { background: #a69ac5; border-radius: 3px; }
-QSlider::groove:horizontal { height: 4px; background: #404044; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #a69ac5; border-radius: 2px; }
-QSlider::handle:horizontal { background: #ddd8e9; width: 14px; margin: -5px 0; border-radius: 7px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #68686f; border-radius: 3px; background: #18181b; }
-QCheckBox::indicator:checked { background: #a69ac5; border-color: #c8bfda; }
-QScrollArea { border: none; }
-QScrollBar:vertical { background: #18181a; width: 8px; }
-QScrollBar::handle:vertical { background: #515157; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-"""
 
 _LANGUAGE_CHOICES = [
     "auto", "sr", "en", "hr", "bs", "mk", "sl",
@@ -143,21 +110,30 @@ class MainWindow(QMainWindow):
         self._wire_signals()
         configure_phrases(self.paths.logs)
 
+        self.setObjectName("listenerWindow")
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
         screen = self.screen()
         available = screen.availableGeometry() if screen else None
         self.resize(min(940, available.width() - 24) if available else 940,
                     min(660, available.height() - 64) if available else 660)
-        self.setStyleSheet(STYLE)
-
         self.stack = QStackedWidget()
+        self.stack.setObjectName("listenerStack")
         self.stack.addWidget(self._build_connect_page())
         dashboard = self._build_dashboard_page()
         self.dashboard_scroll = QScrollArea()
+        self.dashboard_scroll.setObjectName("listenerScroll")
         self.dashboard_scroll.setWidgetResizable(True)
         self.dashboard_scroll.setWidget(dashboard)
+        self.dashboard_scroll.viewport().setObjectName("listenerViewport")
+        self.dashboard_scroll.viewport().setAutoFillBackground(False)
+        dashboard.setAutoFillBackground(False)
         self.stack.addWidget(self.dashboard_scroll)
         self.setCentralWidget(self.stack)
+        acrylic = enable_desktop_acrylic(self)
+        self.setProperty("acrylic", acrylic)
+        self.setStyleSheet(STYLE)
+        if acrylic:
+            self.glass_rim = GlassRim(self)
 
         self.heartbeat_timer = QTimer(self)
         self.heartbeat_timer.setInterval(self.HEARTBEAT_INTERVAL_MS)
@@ -359,28 +335,39 @@ class MainWindow(QMainWindow):
     # ── Connect page ────────────────────────────────────────────────────────
     def _build_connect_page(self) -> QWidget:
         page = QWidget()
+        page.setObjectName("listenerPairing")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(40, 34, 40, 34)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 18, 18, 18)
+        panel = QWidget()
+        panel.setObjectName("glassPanel")
+        panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        panel.setMaximumWidth(570)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(25, 22, 25, 22)
+        panel_layout.setSpacing(11)
+        layout.addStretch()
+        layout.addWidget(panel)
+        layout.addStretch()
 
         self.conn_title = QLabel(APP_NAME)
         self.conn_title.setObjectName("title")
         self.conn_subtitle = QLabel(tr("pairing_intro"))
         self.conn_subtitle.setWordWrap(True)
         self.conn_subtitle.setObjectName("subtitle")
-        layout.addWidget(self.conn_title)
-        layout.addWidget(self.conn_subtitle)
+        panel_layout.addWidget(self.conn_title)
+        panel_layout.addWidget(self.conn_subtitle)
 
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.device_name_label = QLabel(tr("device_name_label"))
         self.device_name_edit = QLineEdit()
         self.device_name_edit.setPlaceholderText(tr("device_name_placeholder"))
         form.addRow(self.device_name_label, self.device_name_edit)
-        layout.addLayout(form)
+        panel_layout.addLayout(form)
 
         self.pair_btn = QPushButton(tr("pair_device_btn"))
         self.pair_btn.clicked.connect(self._start_pairing)
-        layout.addWidget(self.pair_btn)
+        panel_layout.addWidget(self.pair_btn)
 
         self.connect_box = QGroupBox(tr("pairing_box_title"))
         box_layout = QVBoxLayout(self.connect_box)
@@ -403,12 +390,11 @@ class MainWindow(QMainWindow):
         self.copy_code_btn.setEnabled(False)
         self.copy_code_btn.clicked.connect(self._copy_pairing_code)
         box_layout.addWidget(self.copy_code_btn)
-        layout.addWidget(self.connect_box)
+        panel_layout.addWidget(self.connect_box)
 
         self.conn_status = QLabel("")
         self.conn_status.setWordWrap(True)
-        layout.addWidget(self.conn_status)
-        layout.addStretch(1)
+        panel_layout.addWidget(self.conn_status)
 
         self._verification_uri = ""
         self._pairing_code = ""
@@ -518,10 +504,16 @@ class MainWindow(QMainWindow):
     # ── Dashboard ───────────────────────────────────────────────────────────
     def _build_dashboard_page(self) -> QWidget:
         page = QWidget()
+        page.setObjectName("listenerDashboard")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 22, 28, 22)
-        layout.setSpacing(10)
+        layout.setContentsMargins(22, 22, 22, 22)
+        layout.setSpacing(14)
 
+        header_panel = QWidget()
+        header_panel.setObjectName("glassPanel")
+        header_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        header_layout = QVBoxLayout(header_panel)
+        header_layout.setContentsMargins(18, 15, 18, 15)
         header = QHBoxLayout()
         title = QLabel(APP_NAME)
         title.setObjectName("title")
@@ -534,13 +526,32 @@ class MainWindow(QMainWindow):
         self.report_btn.setObjectName("ghost")
         self.report_btn.setToolTip(tr("report_bug_title"))
         self.report_btn.clicked.connect(self._report_bug)
-        header.addWidget(self.report_btn)
-        layout.addLayout(header)
+        header_layout.addLayout(header)
 
         self.user_label = QLabel(tr("session_restoring"))
         self.user_label.setObjectName("subtitle")
-        layout.addWidget(self.user_label)
+        identity_row = QHBoxLayout()
+        self.user_label.setWordWrap(True)
+        identity_row.addWidget(self.user_label, 1)
+        view_switch = QHBoxLayout()
+        view_switch.setSpacing(4)
+        views = QButtonGroup(self)
+        self.basic_toggle = QPushButton(tr("view_basic"))
+        self.advanced_toggle = QPushButton(tr("view_advanced"))
+        for index, button in enumerate((self.basic_toggle, self.advanced_toggle)):
+            button.setObjectName("glassSegment")
+            button.setCheckable(True)
+            views.addButton(button, index)
+            view_switch.addWidget(button)
+        views.idClicked.connect(lambda index: self._set_view_mode(index == 1))
+        identity_row.addLayout(view_switch)
+        header_layout.addLayout(identity_row)
+        layout.addWidget(header_panel)
 
+        self.advanced_tools = QWidget()
+        advanced_tools_layout = QVBoxLayout(self.advanced_tools)
+        advanced_tools_layout.setContentsMargins(0, 0, 0, 0)
+        advanced_tools_layout.setSpacing(12)
         self.status_box = QGroupBox(tr("status_box_title"))
         status_layout = QVBoxLayout(self.status_box)
         self.bot_label = QLabel(tr("bot_offline"))
@@ -548,14 +559,21 @@ class MainWindow(QMainWindow):
         self.busy_label = QLabel(tr("busy_free"))
         self.plugin_label = QLabel(tr("plugin_unknown"))
         self.voice_label = QLabel(tr("listening_stopped"))
-        for widget in (self.bot_label, self.vc_label, self.busy_label, self.plugin_label, self.voice_label):
+        for widget in (self.bot_label, self.vc_label, self.busy_label, self.plugin_label):
             status_layout.addWidget(widget)
-        layout.addWidget(self.status_box)
+        advanced_tools_layout.addWidget(self.status_box)
         self.activation_hint = QLabel(tr("activation_hint"))
-        self.activation_hint.setObjectName("title")
+        self.activation_hint.setObjectName("sectionTitle")
         self.activation_hint.setWordWrap(True)
-        layout.addWidget(self.activation_hint)
+        advanced_tools_layout.addWidget(self.activation_hint)
 
+        listen_panel = QWidget()
+        listen_panel.setObjectName("glassPanel")
+        listen_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        listen_layout = QVBoxLayout(listen_panel)
+        listen_layout.setContentsMargins(16, 12, 16, 12)
+        self.voice_label.setWordWrap(True)
+        listen_layout.addWidget(self.voice_label)
         listen_row = QHBoxLayout()
         self.listen_check = QCheckBox(tr("listen_wake_checkbox"))
         self.listen_check.setChecked(False)
@@ -563,6 +581,7 @@ class MainWindow(QMainWindow):
         self.listen_btn = QPushButton(tr("listen_btn_start"))
         self.listen_btn.setObjectName("ghost")
         self.listen_btn.clicked.connect(self._toggle_listen_button)
+        # The start/stop button and checkbox share the existing listening state.
         listen_row.addWidget(self.listen_check)
         listen_row.addWidget(self.listen_btn)
         self.listen_level = QProgressBar()
@@ -577,7 +596,7 @@ class MainWindow(QMainWindow):
         self.listen_level.setToolTip(tr("listen_mic_level_tooltip"))
         listen_row.addWidget(self.listen_level)
         listen_row.addStretch(1)
-        layout.addLayout(listen_row)
+        listen_layout.addLayout(listen_row)
 
         self.cmd_box = QGroupBox(tr("test_cmd_box"))
         cmd_layout = QVBoxLayout(self.cmd_box)
@@ -593,13 +612,31 @@ class MainWindow(QMainWindow):
         self.command_status = QLabel("")
         self.command_status.setWordWrap(True)
         cmd_layout.addWidget(self.command_status)
-        layout.addWidget(self.cmd_box)
+        advanced_tools_layout.addWidget(self.cmd_box)
         self.command_history = CommandHistory()
-        layout.addWidget(self.command_history)
+        advanced_tools_layout.addWidget(self.command_history)
 
-        self.settings_box = QGroupBox(tr("settings_box_title"))
-        form = QFormLayout(self.settings_box)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.recognition_box = QGroupBox(tr("recognition_title"))
+        recognition_layout = QVBoxLayout(self.recognition_box)
+        recognition_modes = QHBoxLayout()
+        modes = QButtonGroup(self)
+        self.local_mode = QPushButton(tr("recognition_local"))
+        self.cloud_mode = QPushButton(tr("recognition_cloud"))
+        for index, button in enumerate((self.local_mode, self.cloud_mode)):
+            button.setObjectName("modeChoice")
+            button.setCheckable(True)
+            modes.addButton(button, index)
+            recognition_modes.addWidget(button, 1)
+        modes.idClicked.connect(lambda index: self._on_stt_mode_changed("cloud" if index else "local"))
+        (self.cloud_mode if self.settings.stt_mode == "cloud" else self.local_mode).setChecked(True)
+        recognition_layout.addLayout(recognition_modes)
+        self.mode_hint = QLabel()
+        self.mode_hint.setObjectName("subtitle")
+        self.mode_hint.setWordWrap(True)
+        recognition_layout.addWidget(self.mode_hint)
+
+        self.settings_box = QGroupBox(tr("mic_label"))
+        form = QVBoxLayout(self.settings_box)
         self.advanced_box = QGroupBox(tr("settings_advanced"))
         advanced_form = QFormLayout(self.advanced_box)
         advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -609,20 +646,17 @@ class MainWindow(QMainWindow):
         self.mic_combo.setMinimumContentsLength(16)
         self.mic_combo.currentTextChanged.connect(self.mic_combo.setToolTip)
         mic_row.addWidget(self.mic_combo, 1)
-        mic_refresh = QPushButton("↻")
-        mic_refresh.setObjectName("ghost")
-        mic_refresh.setFixedWidth(38)
-        mic_refresh.setToolTip(tr("mic_refresh_tooltip"))
-        mic_refresh.clicked.connect(self._reload_mics)
-        mic_row.addWidget(mic_refresh)
-        mic_scan = QPushButton("🔍")
-        mic_scan.setObjectName("ghost")
-        mic_scan.setFixedWidth(38)
-        mic_scan.setToolTip(tr("mic_scan_tooltip"))
-        mic_scan.clicked.connect(self._scan_mics)
-        mic_row.addWidget(mic_scan)
-        self.mic_label = QLabel(tr("mic_label"))
-        form.addRow(self.mic_label, mic_row)
+        self.mic_refresh = QPushButton("↻")
+        self.mic_refresh.setObjectName("ghost")
+        self.mic_refresh.setFixedWidth(38)
+        self.mic_refresh.clicked.connect(self._reload_mics)
+        mic_row.addWidget(self.mic_refresh)
+        self.mic_scan = QPushButton("🔍")
+        self.mic_scan.setObjectName("ghost")
+        self.mic_scan.setFixedWidth(38)
+        self.mic_scan.clicked.connect(lambda: self._scan_mics())
+        mic_row.addWidget(self.mic_scan)
+        form.addLayout(mic_row)
 
         self.mic_test_btn = QPushButton(tr("mic_test_btn"))
         self.mic_test_btn.setObjectName("ghost")
@@ -635,13 +669,7 @@ class MainWindow(QMainWindow):
         mic_test_row = QHBoxLayout()
         mic_test_row.addWidget(self.mic_test_btn)
         mic_test_row.addWidget(self.mic_level, 1)
-        form.addRow("", mic_test_row)
-        self.stt_combo = QComboBox()
-        self.stt_combo.addItems(["local", "cloud"])
-        self.stt_combo.setCurrentText(self.settings.stt_mode)
-        self.stt_combo.currentTextChanged.connect(self._on_stt_mode_changed)
-        self.stt_mode_label = QLabel(tr("stt_mode_label"))
-        advanced_form.addRow(self.stt_mode_label, self.stt_combo)
+        form.addLayout(mic_test_row)
         self.model_size_combo = QComboBox()
         self.model_size_combo.addItems(["small", "base", "tiny"])
         self.model_size_combo.setCurrentText(getattr(self.settings, "stt_model_size", "small"))
@@ -679,7 +707,7 @@ class MainWindow(QMainWindow):
         self.lang_combo.setToolTip(tr("lang_tooltip"))
         self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
         self.lang_label = QLabel(tr("lang_label"))
-        form.addRow(self.lang_label, self.lang_combo)
+        advanced_form.addRow(self.lang_label, self.lang_combo)
 
         self.sens_slider = QSlider(Qt.Horizontal)
         self.sens_slider.setRange(0, 100)
@@ -704,7 +732,7 @@ class MainWindow(QMainWindow):
         trigger_row.addWidget(self.trigger_key_edit, 1)
         trigger_row.addWidget(self.trigger_mode_combo)
         self.trigger_label = QLabel(tr("trigger_key_label"))
-        form.addRow(self.trigger_label, trigger_row)
+        advanced_form.addRow(self.trigger_label, trigger_row)
 
         self.false_positive_check = QCheckBox(tr("fp_enable"))
         self.false_positive_check.setChecked(getattr(self.settings, "false_positive_enabled", False))
@@ -721,30 +749,28 @@ class MainWindow(QMainWindow):
 
         self.sound_check = QCheckBox(tr("sound_effects_label"))
         self.sound_check.setChecked(getattr(self.settings, "sound_effects", True))
-        form.addRow("", self.sound_check)
+        advanced_form.addRow("", self.sound_check)
         self.only_vc_check = QCheckBox(tr("listen_only_vc_label"))
         self.only_vc_check.setChecked(self.settings.listen_only_in_voice)
-        form.addRow("", self.only_vc_check)
+        advanced_form.addRow("", self.only_vc_check)
         self.autostart_check = QCheckBox(tr("autostart_label"))
         self.autostart_check.setChecked(self.settings.autostart)
-        form.addRow("", self.autostart_check)
+        advanced_form.addRow("", self.autostart_check)
         self.save_btn = QPushButton(tr("save_settings_btn"))
-        self.save_btn.setObjectName("ghost")
         self.save_btn.clicked.connect(self._save_settings_ui)
+        layout.addWidget(self.recognition_box)
         layout.addWidget(self.settings_box)
-        self.advanced_toggle = QToolButton()
-        self.advanced_toggle.setText(tr("settings_advanced"))
-        self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.advanced_toggle.setArrowType(Qt.RightArrow)
-        self.advanced_toggle.toggled.connect(self.advanced_box.setVisible)
-        self.advanced_toggle.toggled.connect(
-            lambda opened: self.advanced_toggle.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
-        )
-        self.advanced_box.hide()
-        layout.addWidget(self.advanced_toggle)
         layout.addWidget(self.advanced_box)
-        layout.addWidget(self.save_btn)
+        self.settings_status = QLabel()
+        self.settings_status.setWordWrap(True)
+        self.mic_combo.currentIndexChanged.connect(self.settings_status.clear)
+        save_row = QHBoxLayout()
+        save_row.addWidget(self.settings_status, 1)
+        save_row.addWidget(self.save_btn)
+        layout.addLayout(save_row)
+        layout.addWidget(listen_panel)
+        layout.addWidget(self.advanced_tools)
+        layout.addStretch()
 
         self.ecosystem_box = QGroupBox(tr("ecosystem_title"))
         ecosystem_layout = QVBoxLayout(self.ecosystem_box)
@@ -759,11 +785,11 @@ class MainWindow(QMainWindow):
             link.clicked.connect(lambda _checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
             ecosystem_layout.addWidget(link)
             self.ecosystem_links.append((link, key))
-        layout.addWidget(self.ecosystem_box)
+        advanced_tools_layout.addWidget(self.ecosystem_box)
 
         self.update_label = QLabel(tr("checking_updates"))
         self.update_label.setWordWrap(True)
-        layout.addWidget(self.update_label)
+        advanced_tools_layout.addWidget(self.update_label)
 
         footer = QHBoxLayout()
         self.dash_btn = QPushButton(tr("open_dashboard_btn"))
@@ -774,13 +800,42 @@ class MainWindow(QMainWindow):
         self.unlink_btn.clicked.connect(self._unlink_device)
         footer.addWidget(self.dash_btn)
         footer.addStretch(1)
+        footer.addWidget(self.report_btn)
         footer.addWidget(self.unlink_btn)
-        layout.addLayout(footer)
+        advanced_tools_layout.addLayout(footer)
 
         self.dashboard_page = page
-        self._on_stt_mode_changed(self.stt_combo.currentText())
+        self._set_view_mode(self.settings.view_mode == "advanced", persist=False)
+        self._translate_basic_view()
         self._reload_mics()
         return page
+
+    def _set_view_mode(self, advanced: bool, *, persist: bool = True) -> None:
+        (self.advanced_toggle if advanced else self.basic_toggle).setChecked(True)
+        for widget in (self.advanced_box, self.advanced_tools, self.mic_scan, self.listen_check):
+            widget.setVisible(advanced)
+        self.settings_status.clear()
+        mode = "advanced" if advanced else "basic"
+        if persist and mode != self.settings.view_mode:
+            try:
+                save_settings(self.paths, replace(self.settings, view_mode=mode))
+            except OSError as exc:
+                self.logger.warning("Izbor prikaza nije sačuvan: %s", exc)
+            else:
+                self.settings.view_mode = mode
+
+    def _translate_basic_view(self) -> None:
+        self.basic_toggle.setText(tr("view_basic"))
+        self.advanced_toggle.setText(tr("view_advanced"))
+        self.recognition_box.setTitle(tr("recognition_title"))
+        self.local_mode.setText(tr("recognition_local"))
+        self.cloud_mode.setText(tr("recognition_cloud"))
+        self.settings_box.setTitle(tr("mic_label"))
+        self.mic_combo.setAccessibleName(tr("mic_label"))
+        for button, key in ((self.mic_refresh, "mic_refresh_tooltip"), (self.mic_scan, "mic_scan_tooltip")):
+            button.setToolTip(tr(key))
+            button.setAccessibleName(tr(key))
+        self._on_stt_mode_changed("cloud" if self.cloud_mode.isChecked() else "local")
 
     def _on_lang_changed(self, index: int) -> None:
         code = self.lang_combo.itemData(index) or self.lang_combo.currentText()
@@ -816,9 +871,8 @@ class MainWindow(QMainWindow):
             self.status_box.setTitle(tr("status_box_title"))
             self.cmd_box.setTitle(tr("test_cmd_box"))
             self.command_history.retranslate()
-            self.settings_box.setTitle(tr("settings_box_title"))
             self.advanced_box.setTitle(tr("settings_advanced"))
-            self.advanced_toggle.setText(tr("settings_advanced"))
+            self._translate_basic_view()
             self.activation_hint.setText(tr("activation_hint"))
             self.ecosystem_box.setTitle(tr("ecosystem_title"))
             for link, key in self.ecosystem_links:
@@ -828,11 +882,9 @@ class MainWindow(QMainWindow):
             self.listen_check.setText(tr("listen_wake_checkbox"))
             self.listen_btn.setText(tr("listen_btn_stop") if self.listener_service else tr("listen_btn_start"))
             self.listen_level.setToolTip(tr("listen_mic_level_tooltip"))
-            self.mic_label.setText(tr("mic_label"))
             if self.mic_combo.count():
                 self.mic_combo.setItemText(0, tr("mic_system_default"))
             self.mic_test_btn.setText(tr("mic_test_btn"))
-            self.stt_mode_label.setText(tr("stt_mode_label"))
             self.model_size_label.setText(tr("model_size_label"))
             self.cloud_model_label.setText(tr("cloud_model_label"))
             self.lang_label.setText(tr("lang_label"))
@@ -871,6 +923,8 @@ class MainWindow(QMainWindow):
     def _on_stt_mode_changed(self, mode: str) -> None:
         """Prikazi odgovarajuci dropdown (local -> model size, cloud -> Groq model)."""
         cloud = (mode or "").strip().lower() == "cloud"
+        self.mode_hint.setText(tr("recognition_cloud_hint" if cloud else "recognition_local_hint"))
+        self.settings_status.clear()
         for widget in (getattr(self, "model_size_combo", None), getattr(self, "model_size_label", None)):
             if widget is not None:
                 widget.setVisible(not cloud)
@@ -1124,7 +1178,7 @@ class MainWindow(QMainWindow):
     def _reload_mics(self) -> None:
         from app.audio.capture import list_input_devices
 
-        current = self.settings.mic_device or ""
+        current = (self.mic_combo.currentData() or "") if self.mic_combo.count() else (self.settings.mic_device or "")
         self.mic_combo.blockSignals(True)
         self.mic_combo.clear()
         self.mic_combo.addItem(tr("mic_system_default"), "")
@@ -1139,6 +1193,7 @@ class MainWindow(QMainWindow):
                 break
         self.mic_combo.setCurrentIndex(index)
         self.mic_combo.blockSignals(False)
+        self.mic_combo.setToolTip(self.mic_combo.currentText())
 
         if hasattr(self, "mic_test_btn"):
             self.mic_test_btn.setEnabled(self.mic_combo.count() > 1)
@@ -1508,14 +1563,41 @@ class MainWindow(QMainWindow):
             self._set_status(self.voice_label, "❌ Slušanje je prekinuto — " + str(payload.get("text") or ""), "err")
 
     def _save_settings_ui(self) -> None:
-        self.settings.device_name = self.device_name_edit.text().strip() or self.settings.device_name
-        self.settings.mic_device = self.mic_combo.currentData() or ""
-        self.settings.stt_mode = self.stt_combo.currentText()
-        self.settings.stt_model_size = self.model_size_combo.currentText()
-        self.settings.stt_cloud_model = self.cloud_model_combo.currentData() or "whisper-large-v3-turbo"
-        lang_val = self.lang_combo.currentData() or self.lang_combo.currentText()
-        self.settings.language = lang_val
-        i18n.set_language(lang_val)
+        self.settings_status.clear()
+        advanced = self.advanced_toggle.isChecked()
+        changes = {
+            "mic_device": self.mic_combo.currentData() or "",
+            "stt_mode": "cloud" if self.cloud_mode.isChecked() else "local",
+        }
+        if advanced:
+            advanced_changes = self._advanced_settings_changes()
+            if advanced_changes is None:
+                return
+            changes.update(advanced_changes)
+        changed = any(getattr(self.settings, name) != value for name, value in changes.items())
+        autostart_changed = "autostart" in changes and changes["autostart"] != self.settings.autostart
+        try:
+            save_settings(self.paths, replace(self.settings, **changes))
+        except OSError as exc:
+            self.logger.warning("Podešavanja nisu sačuvana: %s", exc)
+            self._set_status(self.settings_status, tr("settings_save_failed"), "err")
+            return
+        for name, value in changes.items():
+            setattr(self.settings, name, value)
+        if autostart_changed:
+            try:
+                from app.system.autostart import sync as sync_autostart
+
+                ok, reason = sync_autostart(self.settings.autostart)
+                if not ok:
+                    self.logger.warning("Autostart nije promenjen: %s", reason)
+            except Exception as exc:
+                self.logger.warning("Autostart greška: %s", exc)
+        self._set_status(self.settings_status, tr("settings_saved"), "ok")
+        if changed and self.listener_service is not None:
+            self._restart_listening()
+
+    def _advanced_settings_changes(self) -> Optional[Dict[str, Any]]:
         trigger_key = self.trigger_key_edit.text().strip()
         if trigger_key:
             try:
@@ -1524,7 +1606,7 @@ class MainWindow(QMainWindow):
                 trigger_key = normalize_hotkey(trigger_key)
             except ValueError as exc:
                 QMessageBox.warning(self, "Trigger taster", f"Neispravan taster: {exc}")
-                return
+                return None
         fp_key = self.false_positive_key.text().strip()
         if self.false_positive_check.isChecked():
             try:
@@ -1534,32 +1616,20 @@ class MainWindow(QMainWindow):
                     raise ValueError(tr("fp_conflict"))
             except ValueError as exc:
                 QMessageBox.warning(self, tr("fp_hotkey"), str(exc))
-                return
-        self.settings.false_positive_enabled = self.false_positive_check.isChecked()
-        self.settings.diagnostic_phrases_enabled = self.diagnostic_phrases_check.isChecked()
-        self.settings.false_positive_hotkey = fp_key
-        self.settings.trigger_key = trigger_key
-        self.settings.trigger_mode = self.trigger_mode_combo.currentData() or "push_to_talk"
-        self.settings.sound_effects = self.sound_check.isChecked()
-        self.settings.sensitivity = self.sens_slider.value() / 100.0
-        self.settings.listen_only_in_voice = self.only_vc_check.isChecked()
-        self.settings.autostart = self.autostart_check.isChecked()
-        save_settings(self.paths, self.settings)
-        try:
-            from app.system.autostart import sync as sync_autostart
-
-            ok, reason = sync_autostart(self.settings.autostart)
-            if not ok:
-                self.logger.warning("Autostart nije promenjen: %s", reason)
-        except Exception as e:
-            self.logger.warning("Autostart greška: %s", e)
-        self.logger.info("Podešavanja sačuvana.")
-        self._set_status(self.command_status, "Podešavanja sačuvana.", "ok")
-
-        # Primeni ODMAH: ako slusanje radi, restartuj ga sa novim podesavanjima
-        # (STT model se izbacuje iz RAM-a i ucitava novi).
-        if self.listener_service is not None:
-            self._restart_listening()
+                return None
+        return {
+            "stt_model_size": self.model_size_combo.currentText(),
+            "stt_cloud_model": self.cloud_model_combo.currentData() or "whisper-large-v3-turbo",
+            "false_positive_enabled": self.false_positive_check.isChecked(),
+            "diagnostic_phrases_enabled": self.diagnostic_phrases_check.isChecked(),
+            "false_positive_hotkey": fp_key,
+            "trigger_key": trigger_key,
+            "trigger_mode": self.trigger_mode_combo.currentData() or "push_to_talk",
+            "sound_effects": self.sound_check.isChecked(),
+            "sensitivity": self.sens_slider.value() / 100.0,
+            "listen_only_in_voice": self.only_vc_check.isChecked(),
+            "autostart": self.autostart_check.isChecked(),
+        }
 
     def _restart_listening(self) -> None:
         """Stopni star servis, oslobodi stari STT model i pokreni novi (bez gašenja checkbox-a)."""

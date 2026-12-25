@@ -57,6 +57,7 @@ class Settings:
     wake_engine: str = "oww"
     language: str = DEFAULT_LANGUAGE
     stt_mode: str = "local"           # local | cloud
+    view_mode: str = "basic"
     # Lokalni Whisper model: small (default, najbolje za srpski) | base | tiny
     stt_model_size: str = "small"
     # Cloud (Groq Whisper) model — koristi se samo kad je stt_mode == "cloud".
